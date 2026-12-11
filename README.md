@@ -1,29 +1,34 @@
-# LOL 国服战绩查询 · WeGame 网页版 Demo
+# 峡谷战绩 · WeGame 独立网站 Demo
 
-本版替换了上一版 LCU / Node.js 实现，改为 WeGame 网页同源 API。无需英雄联盟或 WeGame 桌面客户端，无需 Node.js、npm、API Key 或数据库；需要正常的 WeGame 网页登录状态。
+Vue 3 + Vite 前端，NestJS 后端。用户打开网站即可使用查询界面，不需要油猴、英雄联盟或 WeGame 客户端。当前为第一阶段原型，默认模拟数据，不代表真实玩家战绩。
 
-## 安装（Windows Chrome / Edge）
+## 快速开始（Windows）
 
-1. 在浏览器官方扩展商店安装 Tampermonkey（篡改猴）或 ScriptCat（脚本猫）。
-2. 打开扩展管理面板，创建新用户脚本，把 `lol-wegame.user.js` 的全部文本复制进去，保存。也可以使用脚本管理器的本地导入功能。只安装自己信任的脚本。若 Chrome / Edge 提示需允许用户脚本执行，按扩展的正常设置开启。
-3. 打开 https://www.wegame.com.cn/ 并用官方登录入口登录自己的 QQ 账号。也可双击 `open-wegame.bat` 打开官网。
-4. 刷新网页，右下角点击「LOL 战绩查询」。输入自己游戏昵称，选定角色/大区，点击「查询战绩」。若仅找到一个角色，会自动查询第一页。
-5. 查看结果、胜率、场均 K/D/A、分页和原始 JSON。
+需要 Node.js 22.12+（含 npm）。在项目目录双击 `start-web.bat`，或执行：
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+浏览器打开 http://127.0.0.1:18765 ，输入任意测试昵称，选择大区，点击查询战绩。支持手机尺寸响应式布局；默认只监听本机。
+
+开发模式：两个终端分别运行 `npm run dev:api` 与 `npm run dev`，访问 http://127.0.0.1:5173 。`npm test` 运行后端纯逻辑单元测试，无需依赖安装；`node test.cjs` 运行原油猴脚本模拟测试。
+
+## 数据源与真实接口验证
+
+- `mock`：默认模式，不请求 WeGame，明确显示模拟数据，包含搜索、分页及统计。
+- `live`：仅限本机验证，需要 WeGame 允许服务端使用的授权凭证和相应的数据访问许可。当前没有取得正式数据授权，真实接口尚未验证。不得把个人登录会话作为面向公众的数据代理。
+
+只有获得上述授权后，复制 `.env.example` 为 `.env`，设置 `WEGAME_MODE=live`、`WEGAME_AUTHORIZED=true`，并在本机私有环境中配置 `WEGAME_COOKIE`（服务允许用于此用途的授权凭证）。重启后端。不要将任何凭证发给他人、输入前端、提交 GitHub；`.env` 已忽略。未配置时返回明确错误，不回退为模拟数据。该配置项不是官方授权接口或获取授权的方法。
+
+服务端仅向固定 WeGame 域名请求社区记录的 `SearchPlayer` 和 `GetBattleList`，参考 https://github.com/zhongyu0306/MyAstrBot/blob/main/lol_utils.py 。接口未正式公开，可能变化；遇登录失效、人机验证、查询权限限制或限流时停止并提示，通过官方授权渠道处理。不包含自动登录、验证码绕过、批量采集或代理轮换功能。真实模式绑定 127.0.0.1，限制请求频率，不允许跨站请求；不返回原始授权凭证或上游角色标识。公开上线需要另行取得适用于多用户服务的正式授权并完善安全、隐私与限流。真实授权是否支持此种部署尚未确认。
 
 ## 接口
 
-同源 POST `/api/v1/wegame.pallas.game.LolBattle/SearchPlayer` 与 `GetBattleList`；请求格式参考公开社区项目 https://github.com/zhongyu0306/MyAstrBot/blob/main/lol_utils.py 。网页同源方案参考 https://github.com/entyr233/lol-record-helper 。本 Demo 是独立实现。
+- `GET /api/status`：模式、配置状态。
+- `POST /api/search`：`{"nickname":"Demo"}`，返回玩家和临时选择标识。
+- `POST /api/matches`：`{"handle":"上一步返回的 handle","count":10,"offset":0}`，返回战绩、当前页统计及分页信息。标识 10 分钟失效；每页仅支持 5/10/20 场，最多偏移 100。
 
-浏览器自己随同源请求附带登录会话。脚本不读取、导出或保存 Cookie，不请求第三方域名，不修改官网登录状态，不发送 QQ 密码。不提供批量采集、绕过人机验证或隐私限制的功能。仅查询自己或有权访问的公开/授权战绩。
-
-## 排错
-
-- 没有按钮：检查脚本是否启用、用户脚本执行权限、网址是否为 `https://www.wegame.com.cn/` 或 `https://wegame.com.cn/`，然后刷新。
-- 8000102 / 8025009：可能需要在官网重新登录。
-- 8000120：可能需要使用官网的人机验证；Demo 不会自动绕过。
-- SearchPlayer / GetBattleList 返回其他错误：可能是权限、服务变更或接口限制；记录错误码和错误文字即可，不要分享 Cookie 或登录票据。
-- 名称映射不完整：未内置的英雄、大区、模式显示对应 ID。胜率和场均 KDA 仅计算当前页。
-
-## 验证范围
-
-`node test.cjs`（仅开发者可选）使用模拟响应验证接口请求字段、战绩解析和错误处理；不是国服真实账号测试。接口是未正式开放的内部服务，可能随时变化。需要你正常登录官网后验证。当前未实现单局详情接口、匿名查询及跨账号登录授权。
+本阶段不接 Redis 或 PostgreSQL；只在内存保存短期角色选择标识。英雄、大区、模式名称映射不完整时显示 ID。胜率和场均 K/D/A 只统计当前页，缺失字段显示未知。旧版 `lol-wegame.user.js`、`open-wegame.bat`、`test.cjs` 保留用于对照测试，独立网站不需要它们。
