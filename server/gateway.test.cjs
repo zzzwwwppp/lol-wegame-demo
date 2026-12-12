@@ -31,3 +31,34 @@ test('verification, auth errors and global request cap',async()=>{
   await assert.rejects(g.search('Test'),e=>e.code==='VERIFICATION_REQUIRED'&&!e.message.includes('secret upstream text')); code=8000102; await assert.rejects(g.search('Test'),{code:'AUTH_EXPIRED'});
   for(let i=0;i<10;i++) await assert.rejects(g.search('Test'),{code:'AUTH_EXPIRED'}); await assert.rejects(g.search('Test'),{code:'RATE_LIMIT'}); now=60000; await assert.rejects(g.search('Test'),{code:'AUTH_EXPIRED'});
 });
+const {loadSnapshot}=require('./snapshot.cjs');
+const fs=require('node:fs');
+const path=require('node:path');
+test('snapshot exact lookup, privacy, stats and pagination without upstream',async t=>{
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'lol-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'file.json');
+  const battles=Array.from({length:10},(_,i)=>({champion_id:i<5?103:64,win:i<5}));
+  const player={name:'T%20#1',area:1,battles,secret:'private'};
+  fs.writeFileSync(file,JSON.stringify({players:[player,{...player,area:2}]}));
+  const g=createGateway({mode:'snapshot',snapshot:loadSnapshot(file),fetcher:()=>assert.fail()});
+  assert.deepEqual((await g.search('T')).players,[]);
+  const {players}=await g.search('t%20#1');
+  assert.equal(players.length,2);
+  assert.equal(players[0].name,player.name);
+  assert(!JSON.stringify(players).includes('private'));
+  const first=await g.matches(players[0].handle,5);
+  assert.equal(first.hasMore,true);assert.equal(first.stats.winRate,100);
+  const last=await g.matches(players[0].handle,5,5);
+  assert.equal(last.rows[0].champion,'李青');assert.equal(last.hasMore,false);
+  assert.equal(last.stats.winRate,0);
+  for(const input of ['{',JSON.stringify({players:[player,player]}),JSON.stringify({players:[{...player,battles:[{champion_id:1,win:'false'}]}]})]){
+    fs.writeFileSync(file,input);assert.throws(()=>loadSnapshot(file));
+  }
+});
+test('live rejects HTTP errors, timeout and malformed responses without fallback',async()=>{
+  for(const [response,code] of [[{status:403},'ACCESS_DENIED'],[{status:429},'RATE_LIMIT'],[null,'UPSTREAM_NETWORK'],[{ok:true,json:async()=>({})},'UPSTREAM_FORMAT']]){
+    const g=createGateway({mode:'live',authorized:true,cookie:'dummy',fetcher:async()=>{if(!response)throw Error('timeout');return response;}});
+    await assert.rejects(g.search('demo'),{code});
+  }
+});

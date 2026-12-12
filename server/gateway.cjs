@@ -29,9 +29,10 @@ function mockBattles(offset,count) {
     return {game_id:'demo-'+n, champion_id:heroes[n%heroes.length], game_queue_id:n%4===0?450:420, win:n%3!==2, kills:5+n%9, deaths:2+n%5, assists:4+n%11, game_time_played:1200+n%12*74, game_start_time:Date.UTC(2026,0,1,12)/1000-n*3600};
   });
 }
-function createGateway({mode='mock', authorized=false, cookie='', fetcher=globalThis.fetch, now=Date.now}={}) {
-  if (!['mock','live'].includes(mode)) throw Error('WEGAME_MODE must be mock or live');
-  const ready = mode==='mock' || (authorized===true && typeof cookie==='string' && !!cookie.trim() && !/[\r\n]/.test(cookie));
+function createGateway({mode='mock', snapshot, authorized=false, cookie='', fetcher=globalThis.fetch, now=Date.now}={}) {
+  if (!['mock','snapshot','live'].includes(mode)) throw Error('WEGAME_MODE must be mock, snapshot or live');
+  if(mode==='snapshot'&&!snapshot) throw Error('缺少战绩文件');
+  const ready = mode!=='live' || (authorized===true && typeof cookie==='string' && !!cookie.trim() && !/[\r\n]/.test(cookie));
   const selections=new Map(); let windowAt=now(), requests=0;
   function status() { return {mode,ready,localOnly:mode==='live'}; }
   async function upstream(method,payload) {
@@ -42,6 +43,8 @@ function createGateway({mode='mock', authorized=false, cookie='', fetcher=global
     let r;
     try { r=await fetcher(BASE+method,{method:'POST',headers:{'Content-Type':'application/json','trpc-caller':'wegame.pallas.web.LolBattle','Referer':'https://www.wegame.com.cn/ioi','Cookie':cookie},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15000)}); }
     catch { throw new ServiceError(502,'UPSTREAM_NETWORK','无法连接 WeGame 服务或请求超时。'); }
+    if ([401,403].includes(r.status)) throw new ServiceError(403,'ACCESS_DENIED','WeGame 拒绝访问，请核对授权范围。');
+    if (r.status===429) throw new ServiceError(429,'RATE_LIMIT','WeGame 已限流，请稍后再试。');
     if (!r.ok) throw new ServiceError(r.status===429?429:502,'UPSTREAM_HTTP','WeGame HTTP '+r.status+'，请检查授权及服务状态。');
     let json; try { json=await r.json(); } catch { throw new ServiceError(502,'UPSTREAM_FORMAT','WeGame 未返回 JSON，接口可能已变更。'); }
     if (!json || typeof json!=='object') throw new ServiceError(502,'UPSTREAM_FORMAT','WeGame 数据结构异常。');
@@ -61,12 +64,12 @@ function createGateway({mode='mock', authorized=false, cookie='', fetcher=global
     for (const [k,v] of selections) if(v.expires<=now()) selections.delete(k);
     if(selections.size>=512) selections.delete(selections.keys().next().value);
     selections.set(handle,{area,id,expires:now()+600000});
-    return {handle,area,areaName:AREAS[area]||'大区 '+area,name:decode(p.name||p.nickname||nickname).slice(0,120),level:integer(p.level)};
+    return {handle,area,areaName:AREAS[area]||'大区 '+area,name:mode==='snapshot'?p.name:decode(p.name||p.nickname||nickname).slice(0,120),level:integer(p.level)};
   }
   async function search(nickname) {
     if(typeof nickname!=='string'||!nickname.trim()||nickname.trim().length>80) throw new ServiceError(400,'INVALID_NICKNAME','请输入 1–80 个字符的游戏昵称。');
     nickname=nickname.trim();
-    const data=mode==='mock'?{players:[{area:1,openid:'demo-1',name:'演示·'+nickname,level:168},{area:14,openid:'demo-14',name:'演示·'+nickname,level:98}]}:await upstream('SearchPlayer',{nickname,from_src:'lol_helper'});
+    const data=mode==='snapshot'?{players:snapshot.find(nickname)}:mode==='mock'?{players:[{area:1,openid:'demo-1',name:'演示·'+nickname,level:168},{area:14,openid:'demo-14',name:'演示·'+nickname,level:98}]}:await upstream('SearchPlayer',{nickname,from_src:'lol_helper'});
     if(!Array.isArray(data.players)) throw new ServiceError(502,'UPSTREAM_FORMAT','SearchPlayer 未返回 players 字段。');
     return {players:data.players.slice(0,30).filter(p=>p&&typeof p==='object').map(p=>addPlayer(p,nickname)).filter(Boolean)};
   }
@@ -75,10 +78,10 @@ function createGateway({mode='mock', authorized=false, cookie='', fetcher=global
     const p=selections.get(handle);
     if(p.expires<=now()){selections.delete(handle);throw new ServiceError(400,'PLAYER_EXPIRED','选择已过期，请重新搜索。');}
     if(![5,10,20].includes(count)||!Number.isInteger(offset)||offset<0||offset>MAX_OFFSET||offset%count!==0) throw new ServiceError(400,'INVALID_PAGE','分页参数无效。');
-    const data=mode==='mock'?{battles:mockBattles(offset,count)}:await upstream('GetBattleList',{account_type:2,area:p.area,id:p.id,from_src:'lol_helper',count,offset});
+    const data=mode==='snapshot'?{battles:snapshot.rows(p.id)}:mode==='mock'?{battles:mockBattles(offset,count)}:await upstream('GetBattleList',{account_type:2,area:p.area,id:p.id,from_src:'lol_helper',count,offset});
     if(!Array.isArray(data.battles)) throw new ServiceError(502,'UPSTREAM_FORMAT','GetBattleList 未返回 battles 字段。');
-    const rows=data.battles.slice(0,count).filter(b=>b&&typeof b==='object').map(normalize);
-    return {rows,stats:summarize(rows),count,offset,hasMore:rows.length===count&&offset+count<=MAX_OFFSET};
+    const rows=data.battles.slice(mode==='snapshot'?offset:0,mode==='snapshot'?offset+count:count).filter(b=>b&&typeof b==='object').map(normalize);
+    return {rows,stats:summarize(rows),count,offset,hasMore:mode==='snapshot'?offset+count<data.battles.length:rows.length===count&&offset+count<=MAX_OFFSET};
   }
   return {status,search,matches};
 }

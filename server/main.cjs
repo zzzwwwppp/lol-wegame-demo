@@ -6,11 +6,13 @@ const { resolve } = require('node:path');
 const { existsSync } = require('node:fs');
 const { createGateway, ServiceError } = require('./gateway.cjs');
 const mode=process.env.WEGAME_MODE || 'mock';
-const gateway=createGateway({mode,authorized:process.env.WEGAME_AUTHORIZED==='true',cookie:process.env.WEGAME_COOKIE||''});
+const snapshot=mode==='snapshot'?require('./snapshot.cjs').loadSnapshot(resolve(__dirname,'../data/matches.json')):undefined;
+const gateway=createGateway({mode,snapshot,authorized:process.env.WEGAME_AUTHORIZED==='true',cookie:process.env.WEGAME_COOKIE||''});
 const port=Number(process.env.PORT || 18765);
 const host=process.env.HOST || '127.0.0.1';
 if(!Number.isInteger(port)||port<1||port>65535) throw Error('PORT invalid');
 if(mode==='live'&&host!=='127.0.0.1') throw Error('Live prototype must bind to 127.0.0.1');
+if(mode==='snapshot'&&host!=='127.0.0.1'&&process.env.ALLOW_LAN_SNAPSHOT!=='true') throw Error('共享文件战绩需明确设置 ALLOW_LAN_SNAPSHOT=true');
 async function execute(fn){
   try{return await fn();}catch(e){
     if(e instanceof ServiceError) throw new HttpException({code:e.code,message:e.message},e.status);
@@ -38,7 +40,7 @@ async function bootstrap(){
     const authority=req.headers.host||''; const origin=req.headers.origin;
     res.setHeader('X-Content-Type-Options','nosniff');
     if(mode==='live'&&!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(authority)) return res.status(403).json({code:'HOST',message:'真实接口测试仅限本机'});
-    if(req.path.startsWith('/api/')){
+    if(/^\/api(?:\/|$)/i.test(req.path)){
       res.setHeader('Cache-Control','no-store');
       if(origin&&origin!=='http://'+authority&&origin!=='https://'+authority) return res.status(403).json({code:'ORIGIN',message:'禁止跨站请求'});
       if(req.method==='POST'&&!req.is('application/json')) return res.status(415).json({code:'CONTENT_TYPE',message:'仅接受 JSON 请求'});

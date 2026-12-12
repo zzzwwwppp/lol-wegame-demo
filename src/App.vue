@@ -4,19 +4,20 @@ const status=ref(null), nickname=ref(''), players=ref([]), selected=ref(''), cou
 const current=computed(()=>players.value.find(p=>p.handle===selected.value));
 const summary=computed(()=>result.value?.stats);
 const page=computed(()=>result.value?Math.floor(result.value.offset/result.value.count)+1:0);
-const label=computed(()=>status.value?.mode==='mock'?'模拟模式':status.value?.mode==='live'?'真实接口模式':'连接状态未知');
+const label=computed(()=>status.value?.mode==='mock'?'模拟模式':status.value?.mode==='live'?'本机联调':status.value?.mode==='snapshot'?'文件战绩':'连接状态未知');
 async function api(path,body){
-  const r=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const signal=AbortSignal.timeout(20000);
+  const r=await fetch('/api/'+path,body===undefined?{signal}:{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   let data;try{data=await r.json();}catch{throw Error('后端响应异常，请检查服务器是否已启动。');}
   if(!r.ok)throw Error(data.message||'请求失败（HTTP '+r.status+'）');
   return data;
 }
-async function run(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn();}catch(e){error.value=e.message||'查询失败';}finally{busy.value=false;}}
-function check(){return run(async()=>{status.value=await api('status');});}
+async function run(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn();}catch(e){error.value=e.name==='TimeoutError'?'查询超时，请稍后再试。':e instanceof TypeError?'无法连接后端，请检查地址和网络。':e.message||'查询失败';}finally{busy.value=false;}}
+function check(){return run(async()=>{status.value=null;status.value=await api('status');});}
 function clear(){result.value=null;error.value='';notice.value=current.value?'已选择 '+current.value.name+' · '+current.value.areaName+'，点击查询战绩。':'请选择正确角色。';}
 async function load(offset){
   if(!selected.value)return;
-  notice.value='正在查询战绩…';
+  result.value=null;notice.value='正在查询战绩…';
   result.value=await api('matches',{handle:selected.value,count:count.value,offset});
   notice.value=result.value.rows.length?'返回 '+result.value.rows.length+' 场对局。':'本页没有可见战绩。';
 }
@@ -37,12 +38,14 @@ onMounted(check);
   <div class="shell">
     <header class="header"><a class="brand" href="/"><span class="logo">L</span><span>峡谷战绩<small>LEAGUE OF LEGENDS / CN</small></span></a><span class="mode" :class="{live:status?.mode==='live'&&status.ready}"><i></i>{{label}}</span></header>
     <main>
-      <section class="hero"><p class="eyebrow">MATCH HISTORY · WEGAME</p><h1>查找你的<span>峡谷战绩</span></h1><p class="subtitle">搜索国服角色，查看历史对局、胜率与场均表现。</p></section>
+      <section class="hero"><p class="eyebrow">MATCH HISTORY · WEGAME</p><h1>查找你的<span>峡谷战绩</span></h1><p class="subtitle">查看历史对局、胜率与场均表现。 <a class="link" href="https://www.wegame.com.cn/lol/" target="_blank" rel="noopener noreferrer">前往 WeGame 官方社区 ↗</a></p></section>
       <div v-if="status?.mode==='mock'" class="banner">当前展示模拟数据，仅用于测试网页流程，不代表任何真实玩家战绩。</div>
-      <div v-else-if="!status?.ready" class="banner warn">真实接口未就绪，请由管理员检查服务端授权。<button class="link" :disabled="busy" @click="check">重新检测</button></div>
+      <div v-else-if="status?.mode==='snapshot'" class="banner">仅查询管理员导入的文件，请输入完整昵称。文件可能包含示例数据，不会实时同步。</div>
+      <div v-else-if="status?.ready" class="banner">已配置本机联调参数，尚不能证明 WeGame 授权有效或接口可用。</div>
+      <div v-else class="banner warn">{{status?'本机联调缺少授权配置。':'尚未连接后端。'}}<button class="link" :disabled="busy" @click="check">重新检测</button></div>
       <section class="panel search-panel">
         <div class="section-head"><h2>搜索召唤师</h2><small>国服角色查询</small></div>
-        <form class="search" @submit.prevent="search"><label class="field"><span>游戏昵称</span><input v-model="nickname" maxlength="80" placeholder="输入昵称或完整游戏 ID" required :disabled="busy" /></label><label class="field count"><span>查询范围</span><select v-model.number="count" :disabled="busy" @change="clear"><option :value="5">最近 5 场</option><option :value="10">最近 10 场</option><option :value="20">最近 20 场</option></select></label><button class="primary" type="submit" :disabled="busy||!status?.ready||!nickname.trim()">{{busy?'查询中…':'搜索玩家'}}</button></form>
+        <form class="search" @submit.prevent="search"><label class="field"><span>游戏昵称</span><input v-model="nickname" @input="players=[];selected='';clear()" maxlength="80" placeholder="输入昵称或完整游戏 ID" required :disabled="busy" /></label><label class="field count"><span>查询范围</span><select v-model.number="count" :disabled="busy" @change="clear"><option :value="5">最近 5 场</option><option :value="10">最近 10 场</option><option :value="20">最近 20 场</option></select></label><button class="primary" type="submit" :disabled="busy||!status?.ready||!nickname.trim()">{{busy?'查询中…':'搜索玩家'}}</button></form>
         <div v-if="players.length" class="selection"><label class="field"><span>选择角色与大区</span><select v-model="selected" :disabled="busy" @change="clear"><option v-for="p in players" :key="p.handle" :value="p.handle">{{p.name}} · {{p.areaName}} · Lv.{{p.level??'—'}}</option></select></label><button class="secondary" :disabled="busy" @click="query(0)">查询战绩</button></div>
         <p v-if="error" class="error" role="alert">{{error}}</p><p v-else class="notice" role="status">{{notice}}</p>
       </section>

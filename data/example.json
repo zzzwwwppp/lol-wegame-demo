@@ -1,0 +1,13 @@
+{
+  "players": [
+    {
+      "name": "示例#001",
+      "area": 1,
+      "level": 30,
+      "battles": [
+        {"champion_id": 103, "game_queue_id": 420, "win": true, "kills": 8, "deaths": 2, "assists": 7, "game_time_played": 1560, "game_start_time": 1767268800},
+        {"champion_id": 64, "win": false, "kills": 2, "deaths": 6, "assists": 5}
+      ]
+    }
+  ]
+}
